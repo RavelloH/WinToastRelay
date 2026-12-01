@@ -26,6 +26,11 @@ public sealed class NotificationRelayService
         RelayDeliveryTarget.BarkMode, string.Empty, string.Empty, "https://api.day.app", string.Empty, "{app}: {title}", "{body}", "level=active");
     private HashSet<string> _allowedApps = new(StringComparer.OrdinalIgnoreCase);
     private bool _applicationFilterEnabled;
+    private volatile PresenceGateOptions _presenceGate = PresenceGateOptions.Disabled;
+
+    private long _suppressedNotificationCount;
+    public long SuppressedNotificationCount => Interlocked.Read(ref _suppressedNotificationCount);
+    public event EventHandler? PresenceSuppressionChanged;
 
     public bool IsRunning => _lifecycle.IsRunning;
     public event EventHandler<string>? StatusChanged;
@@ -63,7 +68,11 @@ public sealed class NotificationRelayService
         };
     }
 
-    public void Configure(RelayDeliveryTarget target, string allowedApplications, bool applicationFilterEnabled = false)
+    public void Configure(
+        RelayDeliveryTarget target,
+        string allowedApplications,
+        bool applicationFilterEnabled = false,
+        PresenceGateOptions? presenceGate = null)
     {
         _target = target;
         _deliveryQueue.Configure(_target);
@@ -71,6 +80,7 @@ public sealed class NotificationRelayService
             .Split(['\r', '\n', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         _applicationFilterEnabled = applicationFilterEnabled;
+        _presenceGate = presenceGate ?? PresenceGateOptions.Disabled;
     }
 
     public Task<DeliveryResult> StartAsync() => _lifecycle.StartAsync(() => StartWithAccessAsync(requestAccess: true));
@@ -255,6 +265,17 @@ public sealed class NotificationRelayService
             _knownNotifications[relayNotification.Id] = fingerprint;
             ObserveApplication(relayNotification.App);
             if (_applicationFilterEnabled && !_allowedApps.Contains(relayNotification.App)) return;
+
+            // Away-only gate: drop notifications while the user is at the keyboard. The probe
+            // is skipped entirely when the gate is off, so the default path stays unchanged.
+            var gate = _presenceGate;
+            if (gate.ForwardOnlyWhenAway &&
+                !PresencePolicy.ShouldForward(gate, UserPresenceProbe.TryRead(gate.TreatLockedSessionAsAway)))
+            {
+                Interlocked.Increment(ref _suppressedNotificationCount);
+                PresenceSuppressionChanged?.Invoke(this, EventArgs.Empty);
+                return;
+            }
 
             var eventType = args.ChangeKind == UserNotificationChangedKind.Added
                 ? "notification.added"

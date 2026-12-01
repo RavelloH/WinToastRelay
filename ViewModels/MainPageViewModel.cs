@@ -69,6 +69,9 @@ public partial class MainPageViewModel : ObservableObject
     [ObservableProperty] public partial bool IsDestinationConfigured { get; set; }
     [ObservableProperty] public partial bool RelayManuallyStopped { get; set; }
     [ObservableProperty] public partial bool AllowUnencryptedHttp { get; set; }
+    [ObservableProperty] public partial bool ForwardOnlyWhenAway { get; set; }
+    [ObservableProperty] public partial double AwayThresholdMinutes { get; set; } = PresenceGateOptions.DefaultThresholdMinutes;
+    [ObservableProperty] public partial bool TreatLockedSessionAsAway { get; set; } = true;
 
     private ObservableCollection<ActivityEntry> _activity = new();
     public ObservableCollection<ActivityEntry> Activity
@@ -86,6 +89,11 @@ public partial class MainPageViewModel : ObservableObject
     public bool HasApplications => Applications.Count > 0;
     public Visibility ApplicationsVisibility => HasApplications ? Visibility.Visible : Visibility.Collapsed;
     public Visibility EmptyApplicationsVisibility => HasApplications ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility AwaySettingsVisibility => ForwardOnlyWhenAway ? Visibility.Visible : Visibility.Collapsed;
+    public string PresenceSuppressionText => IsChinese
+        ? $"本次运行期间因离开规则跳过 {_relayService.SuppressedNotificationCount} 条通知"
+        : $"{_relayService.SuppressedNotificationCount} notifications skipped by the away rule since launch";
+    public Visibility PresenceSuppressionVisibility => _relayService.SuppressedNotificationCount > 0 ? Visibility.Visible : Visibility.Collapsed;
     public Visibility ActivityEmptyVisibility => Activity.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     public Visibility ActivityListVisibility => Activity.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
 
@@ -95,6 +103,16 @@ public partial class MainPageViewModel : ObservableObject
         WebhookSecrets.CollectionChanged += (_, _) => OnPropertyChanged(nameof(CanAddWebhookSecret));
         _relayService.StatusChanged += (_, status) => SetStatus(status);
         _relayService.ActivityReceived += (_, entry) => AddActivity(entry);
+        _relayService.PresenceSuppressionChanged += (_, _) =>
+        {
+            void Refresh()
+            {
+                OnPropertyChanged(nameof(PresenceSuppressionText));
+                OnPropertyChanged(nameof(PresenceSuppressionVisibility));
+            }
+            if (App.DispatcherQueue is null || App.DispatcherQueue.HasThreadAccess) Refresh();
+            else App.DispatcherQueue.TryEnqueue(Refresh);
+        };
         _relayService.ApplicationObserved += (_, app) => AddApplication(app);
     }
 
@@ -241,6 +259,13 @@ public partial class MainPageViewModel : ObservableObject
     public string RefreshApplicationsLabel => IsChinese ? "刷新应用列表" : "Refresh app list";
     public string EmptyApplicationsLabel => IsChinese ? "尚未发现通知应用" : "No notification apps found yet";
     public string EmptyApplicationsDescription => IsChinese ? "授予通知权限后，收到一条通知或打开通知中心，再回到此页刷新即可。" : "After granting notification access, receive a notification or open Notification Center, then refresh this page.";
+    public string AwayGateTitle => IsChinese ? "仅在我离开电脑时转发" : "Only forward while I'm away";
+    public string AwayGateDescription => IsChinese
+        ? "仅在键盘和鼠标空闲达到设定时长，或启用了锁屏判定且会话已锁定时转发。被跳过的通知仍可在 Windows 通知中心查看。"
+        : "Forward notifications after the configured idle time, or while the session is locked if enabled. Skipped notifications remain in Windows Notification Center.";
+    public string AwayThresholdLabel => IsChinese ? "离开判定时间（分钟）" : "Away after (minutes)";
+    public string AwayThresholdDescription => IsChinese ? "键盘和鼠标连续无操作达到该时长后，才视为已离开。" : "New notifications are eligible for forwarding after the keyboard and mouse have been idle for this long.";
+    public string TreatLockedSessionAsAwayLabel => IsChinese ? "锁屏时视为离开" : "Treat locked sessions as away";
     public string ActivityTitle => IsChinese ? "最近传递" : "Recent deliveries";
     public string EmptyActivityLabel => IsChinese ? "还没有传递记录" : "No deliveries yet";
     public string EmptyActivityDescription => IsChinese ? "新的通知及测试发送结果会显示在这里。" : "New notification and test-delivery results will appear here.";
@@ -338,6 +363,40 @@ public partial class MainPageViewModel : ObservableObject
     partial void OnIsRelayRunningChanged(bool value) => OnPropertyChanged(nameof(RunningLabel));
     partial void OnRelayManuallyStoppedChanged(bool value) => OnPropertyChanged(nameof(RunningLabel));
     partial void OnIsBusyChanged(bool value) => OnPropertyChanged(nameof(CanToggleRelay));
+
+    partial void OnForwardOnlyWhenAwayChanged(bool value)
+    {
+        OnPropertyChanged(nameof(AwaySettingsVisibility));
+        HandlePresenceGateChanged();
+    }
+    partial void OnAwayThresholdMinutesChanged(double value) => HandlePresenceGateChanged();
+    partial void OnTreatLockedSessionAsAwayChanged(bool value) => HandlePresenceGateChanged();
+
+    private void HandlePresenceGateChanged()
+    {
+        if (!_initialized) return;
+        if (double.IsNaN(AwayThresholdMinutes) || double.IsInfinity(AwayThresholdMinutes))
+        {
+            // NumberBox reports NaN while the text box is empty or not yet a number.
+            AwayThresholdMinutes = PresenceGateOptions.DefaultThresholdMinutes;
+            return;
+        }
+        _settings.ForwardOnlyWhenAway = ForwardOnlyWhenAway;
+        _settings.AwayThresholdMinutes = NormalizeAwayThreshold(AwayThresholdMinutes);
+        _settings.TreatLockedSessionAsAway = TreatLockedSessionAsAway;
+        // Apply synchronously so the next notification already uses the new rule.
+        ApplyRelayConfiguration(GetSavedTarget());
+        _ = SavePresenceGateAsync();
+    }
+
+    private async Task SavePresenceGateAsync()
+    {
+        try { await SaveSettingsWithLifecycleLockAsync(); }
+        catch (Exception)
+        {
+            SetStatus(IsChinese ? "离开判定设置保存失败，请重试。" : "The away-only settings could not be saved. Please try again.");
+        }
+    }
 
     [RelayCommand]
     private async Task ToggleRelayAsync()
@@ -458,8 +517,11 @@ public partial class MainPageViewModel : ObservableObject
                 RelayManuallyStopped = _settings.RelayManuallyStopped;
                 StartWithWindows = await startupTask;
                 _settings.ApplicationFilterEnabled |= ParseAllowedApplications().Count > 0;
+                ForwardOnlyWhenAway = _settings.ForwardOnlyWhenAway;
+                AwayThresholdMinutes = NormalizeAwayThreshold(_settings.AwayThresholdMinutes);
+                TreatLockedSessionAsAway = _settings.TreatLockedSessionAsAway;
                 _savedTarget = CreateTarget();
-                _relayService.Configure(GetSavedTarget(), AllowedApplications, _settings.ApplicationFilterEnabled);
+                ApplyRelayConfiguration(GetSavedTarget());
                 IsDestinationConfigured = WebhookClient.IsValidConfiguration(GetSavedTarget());
 
                 _initialized = true;
@@ -567,7 +629,7 @@ public partial class MainPageViewModel : ObservableObject
                 return false;
             }
 
-            _relayService.Configure(target, AllowedApplications, _settings.ApplicationFilterEnabled);
+            ApplyRelayConfiguration(target);
             var result = await _relayService.StartAsync();
             IsRelayRunning = _relayService.IsRunning;
             if (result.Succeeded) RelayManuallyStopped = false;
@@ -655,7 +717,7 @@ public partial class MainPageViewModel : ObservableObject
         try
         {
             if (!await SaveConfigurationAsync()) return;
-            _relayService.Configure(GetSavedTarget(), AllowedApplications, _settings.ApplicationFilterEnabled);
+            ApplyRelayConfiguration(GetSavedTarget());
             IsDestinationConfigured = WebhookClient.IsValidConfiguration(GetSavedTarget());
             var result = await _relayService.SendTestAsync();
             var resultDetail = LocalizeStatus(result.Detail);
@@ -900,9 +962,12 @@ public partial class MainPageViewModel : ObservableObject
             _settings.Language = IsChinese ? "zh-CN" : "en-US";
             _settings.RelayEnabled = IsRelayRunning;
             _settings.StartWithWindows = StartWithWindows;
+            _settings.ForwardOnlyWhenAway = ForwardOnlyWhenAway;
+            _settings.AwayThresholdMinutes = NormalizeAwayThreshold(AwayThresholdMinutes);
+            _settings.TreatLockedSessionAsAway = TreatLockedSessionAsAway;
             await _settingsStore.SaveAsync(_settings);
             _savedTarget = target;
-            _relayService.Configure(GetSavedTarget(), AllowedApplications, _settings.ApplicationFilterEnabled);
+            ApplyRelayConfiguration(GetSavedTarget());
             return true;
         }
         finally
@@ -922,6 +987,20 @@ public partial class MainPageViewModel : ObservableObject
                 target.Mode, EndpointTransportPolicy.GetConfiguredEndpoint(target))
         };
     }
+
+    private void ApplyRelayConfiguration(RelayDeliveryTarget target) =>
+        _relayService.Configure(target, AllowedApplications, _settings.ApplicationFilterEnabled, CreatePresenceGate());
+
+    private PresenceGateOptions CreatePresenceGate() =>
+        new(ForwardOnlyWhenAway, NormalizeAwayThreshold(AwayThresholdMinutes), TreatLockedSessionAsAway);
+
+    private static int NormalizeAwayThreshold(double minutes) =>
+        double.IsNaN(minutes) || double.IsInfinity(minutes)
+            ? PresenceGateOptions.DefaultThresholdMinutes
+            : (int)Math.Clamp(
+                Math.Round(minutes),
+                PresenceGateOptions.MinimumThresholdMinutes,
+                PresenceGateOptions.MaximumThresholdMinutes);
 
     private RelayDeliveryTarget CreateTarget() => new(
         DeliveryMode,
@@ -1048,7 +1127,7 @@ public partial class MainPageViewModel : ObservableObject
     private void RefreshDestinationAfterPolicyChange()
     {
         var target = GetSavedTarget();
-        _relayService.Configure(target, AllowedApplications, _settings.ApplicationFilterEnabled);
+        ApplyRelayConfiguration(target);
         IsDestinationConfigured = WebhookClient.IsValidConfiguration(target);
         if (WebhookClient.GetConfigurationError(target) == EndpointTransportPolicy.HttpApprovalRequired)
             SetStatus(EndpointTransportPolicy.HttpApprovalRequired);
@@ -1215,7 +1294,7 @@ public partial class MainPageViewModel : ObservableObject
         AllowedApplications = string.Join(Environment.NewLine, Applications.Where(item => item.IsEnabled).Select(item => item.Name));
         _settings.ApplicationFilterEnabled = Applications.Any(item => !item.IsEnabled);
         _settings.AllowedApplications = AllowedApplications;
-        _relayService.Configure(GetSavedTarget(), AllowedApplications, _settings.ApplicationFilterEnabled);
+        ApplyRelayConfiguration(GetSavedTarget());
         _ = SaveApplicationFiltersAsync();
     }
 

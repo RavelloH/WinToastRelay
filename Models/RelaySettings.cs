@@ -33,6 +33,10 @@ public sealed class RelaySettings
     public string DiscordBodyTemplate { get; set; } = "{body}";
     public string AllowedApplications { get; set; } = string.Empty;
     public bool ApplicationFilterEnabled { get; set; }
+    // Away-only gate. Off by default so existing settings files keep relaying everything.
+    public bool ForwardOnlyWhenAway { get; set; }
+    public int AwayThresholdMinutes { get; set; } = PresenceGateOptions.DefaultThresholdMinutes;
+    public bool TreatLockedSessionAsAway { get; set; } = true;
     public string Language { get; set; } = "zh-CN";
     public bool RelayEnabled { get; set; }
     public bool RelayManuallyStopped { get; set; }

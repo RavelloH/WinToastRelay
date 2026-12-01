@@ -24,6 +24,8 @@
     <Compile Include="..\..\Models\EndpointTransportPolicy.cs" Link="Models\EndpointTransportPolicy.cs" />
     <Compile Include="..\..\Models\AppJsonContext.cs" Link="Models\AppJsonContext.cs" />
     <Compile Include="..\..\Models\RelaySettings.cs" Link="Models\RelaySettings.cs" />
+    <Compile Include="..\..\Models\PresenceGateOptions.cs" Link="Models\PresenceGateOptions.cs" />
+    <Compile Include="..\..\Services\PresencePolicy.cs" Link="Services\PresencePolicy.cs" />
     <Compile Include="..\..\Models\DeliveryStorageModels.cs" Link="Models\DeliveryStorageModels.cs" />
     <Compile Include="..\..\Services\WebhookClient.cs" Link="Services\WebhookClient.cs" />
     <Compile Include="..\..\Services\GenericWebhookTemplate.cs" Link="Services\GenericWebhookTemplate.cs" />
