@@ -28,6 +28,9 @@ public sealed partial class MainWindow : Window
 
     private readonly TaskbarIcon _trayIcon;
     private readonly MenuFlyoutItem _relayToggleItem;
+    private readonly MenuFlyoutItem _openItem;
+    private readonly MenuFlyoutItem _exitItem;
+    private bool _isChinese = true;
     private bool _isExiting;
 
     public MainWindow()
@@ -45,25 +48,25 @@ public sealed partial class MainWindow : Window
 
         var trayMenu = new MenuFlyout();
         // H.NotifyIcon's native popup menu invokes Command, not the XAML Click event.
-        var openItem = new MenuFlyoutItem
+        _openItem = new MenuFlyoutItem
         {
-            Text = "打开 WinToastRelay",
+            Text = OpenWindowLabel,
             Command = new RelayCommand(ShowFromTray)
         };
         _relayToggleItem = new MenuFlyoutItem
         {
-            Text = "开始转发",
+            Text = StartRelayLabel,
             Command = new AsyncRelayCommand(RelayToggleFromTrayAsync)
         };
-        var exitItem = new MenuFlyoutItem
+        _exitItem = new MenuFlyoutItem
         {
-            Text = "退出",
+            Text = ExitLabel,
             Command = new RelayCommand(RequestExitFromTray)
         };
-        trayMenu.Items.Add(openItem);
+        trayMenu.Items.Add(_openItem);
         trayMenu.Items.Add(_relayToggleItem);
         trayMenu.Items.Add(new MenuFlyoutSeparator());
-        trayMenu.Items.Add(exitItem);
+        trayMenu.Items.Add(_exitItem);
 
         _trayIcon = new TaskbarIcon
         {
@@ -79,6 +82,9 @@ public sealed partial class MainWindow : Window
         if (RootFrame.Content is MainPage page)
         {
             page.ViewModel.PropertyChanged += ViewModel_PropertyChanged;
+            // Apply the persisted language before the first tray interaction.
+            _isChinese = page.ViewModel.IsChinese;
+            UpdateTrayMenuLabels();
             UpdateRelayMenu(page.ViewModel.IsRelayRunning);
             _relayToggleItem.IsEnabled = page.ViewModel.CanToggleRelay;
         }
@@ -123,11 +129,30 @@ public sealed partial class MainWindow : Window
             UpdateRelayMenu(vm.IsRelayRunning);
         else if (e.PropertyName == nameof(MainPageViewModel.CanToggleRelay))
             _relayToggleItem.IsEnabled = vm.CanToggleRelay;
+        else if (e.PropertyName == nameof(MainPageViewModel.IsChinese))
+        {
+            _isChinese = vm.IsChinese;
+            UpdateTrayMenuLabels();
+            UpdateRelayMenu(vm.IsRelayRunning);
+        }
+    }
+
+    // The tray menu lives in the window, outside the view model, so it follows the same
+    // language setting the rest of the UI uses instead of hard-coding one language.
+    private string OpenWindowLabel => _isChinese ? "打开 WinToastRelay" : "Open WinToastRelay";
+    private string StartRelayLabel => _isChinese ? "开始转发" : "Start relaying";
+    private string PauseRelayLabel => _isChinese ? "暂停转发" : "Pause relaying";
+    private string ExitLabel => _isChinese ? "退出" : "Exit";
+
+    private void UpdateTrayMenuLabels()
+    {
+        _openItem.Text = OpenWindowLabel;
+        _exitItem.Text = ExitLabel;
     }
 
     private void UpdateRelayMenu(bool isRunning)
     {
-        _relayToggleItem.Text = isRunning ? "暂停转发" : "开始转发";
+        _relayToggleItem.Text = isRunning ? PauseRelayLabel : StartRelayLabel;
     }
 
     private void ShowFromTray()
