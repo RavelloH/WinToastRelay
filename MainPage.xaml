@@ -162,6 +162,33 @@
                                 <TextBlock Text="{x:Bind ViewModel.FiltersTitle, Mode=OneWay}" Style="{StaticResource TitleTextBlockStyle}" />
                                 <TextBlock Text="{x:Bind ViewModel.FiltersDescription, Mode=OneWay}" Opacity="0.68" TextWrapping="Wrap" />
                             </StackPanel>
+                            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="4" Padding="18,16">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="48"/></Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="5">
+                                        <TextBlock Text="{x:Bind ViewModel.AwayGateTitle, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                                        <TextBlock Text="{x:Bind ViewModel.AwayGateDescription, Mode=OneWay}" Opacity="0.72" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                    <ToggleSwitch Grid.Column="1" Width="48" MinWidth="0" MaxWidth="48" IsOn="{x:Bind ViewModel.ForwardOnlyWhenAway, Mode=TwoWay}" OnContent="" OffContent="" HorizontalAlignment="Right" HorizontalContentAlignment="Right" Margin="0" VerticalAlignment="Center"/>
+                                </Grid>
+                            </Border>
+                            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="4" Padding="18,16">
+                                <StackPanel Spacing="14">
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <StackPanel Spacing="3">
+                                            <TextBlock Text="{x:Bind ViewModel.AwayThresholdLabel, Mode=OneWay}"/>
+                                            <TextBlock Text="{x:Bind ViewModel.AwayThresholdDescription, Mode=OneWay}" Opacity="0.62" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                        <NumberBox Grid.Column="1" Width="132" Minimum="1" Maximum="120" SmallChange="1" SpinButtonPlacementMode="Compact" Value="{x:Bind ViewModel.AwayThresholdMinutes, Mode=TwoWay}" IsEnabled="{x:Bind ViewModel.ForwardOnlyWhenAway, Mode=OneWay}" VerticalAlignment="Center"/>
+                                    </Grid>
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="48"/></Grid.ColumnDefinitions>
+                                        <TextBlock Text="{x:Bind ViewModel.TreatLockedSessionAsAwayLabel, Mode=OneWay}" VerticalAlignment="Center"/>
+                                        <ToggleSwitch Grid.Column="1" Width="48" MinWidth="0" MaxWidth="48" IsOn="{x:Bind ViewModel.TreatLockedSessionAsAway, Mode=TwoWay}" IsEnabled="{x:Bind ViewModel.ForwardOnlyWhenAway, Mode=OneWay}" OnContent="" OffContent="" HorizontalAlignment="Right" HorizontalContentAlignment="Right" Margin="0" VerticalAlignment="Center"/>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
                             <StackPanel Visibility="{x:Bind ViewModel.EmptyApplicationsVisibility, Mode=OneWay}" HorizontalAlignment="Center" Margin="0,72,0,32" Spacing="10">
                                 <FontIcon Glyph="&#xE71C;" FontSize="36" HorizontalAlignment="Center" Opacity="0.55" />
                                 <TextBlock Text="{x:Bind ViewModel.EmptyApplicationsLabel, Mode=OneWay}" HorizontalAlignment="Center" Style="{StaticResource SubtitleTextBlockStyle}" />

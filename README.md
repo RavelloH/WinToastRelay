@@ -30,6 +30,7 @@ WinToastRelay uses `Windows.UI.Notifications.Management.UserNotificationListener
 * JSON webhook delivery supports an optional Bearer token, custom JSON payload templates, custom HTTP headers, and credential-backed secret variables. HTTPS is the default; loopback HTTP remains allowed, and other HTTP endpoints require explicit approval for the current channel and URL.
 * Delivery credentials, including the Bark device key, WxPusher AppToken, Feishu signing secret, Telegram Bot token, and webhook Bearer token, are stored in Windows Credential Manager, not in the JSON settings file.
 * Application allow-list filtering.
+* Optional away-only gate: relay notifications only after the keyboard and mouse have been idle for a configurable number of minutes, or while the session is locked.
 * Delivery activity history with status and HTTP response details.
 * Durable local delivery queue with exponential backoff for transient HTTP failures.
 * System-tray operation: closing the window keeps the relay running; the tray menu can reopen the window or exit the app.
@@ -199,6 +200,22 @@ For [ntfy JSON publishing](https://docs.ntfy.sh/publish/#publish-as-json), use t
 ```
 
 If the service requires authentication, use its documented header format and a secret variable. The existing HTTPS/HTTP approval policy and redirect protection apply to both default and custom webhooks.
+
+## Away-only delivery
+
+Notifications from the allowed applications usually matter most when nobody is at the keyboard. Turn on **Only forward while I'm away** on the Filters page to gate delivery on the user's presence:
+
+| Keyboard/mouse idle | Session | Delivered |
+| --- | --- | --- |
+| below the threshold | unlocked | no |
+| at or above the threshold | unlocked | yes |
+| below the threshold | locked or asleep | yes, when **Treat a locked or sleeping session as away** is on |
+
+* The threshold is configurable in minutes (1-120, default 5) and applies to every enabled application.
+* Presence is read with `GetLastInputInfo`, and the lock state comes from `OpenInputDesktop`. No timer or polling loop is added: the check runs once per incoming notification, and only while the gate is enabled.
+* Suppressed notifications are dropped rather than queued, so an alert cannot arrive hours late; they remain in Windows Notification Center.
+* **Send test** bypasses the gate, so the destination can still be verified while sitting at the PC.
+* The gate is off by default, so existing settings files keep relaying every notification.
 
 ## Privacy
 
