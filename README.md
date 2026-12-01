@@ -209,11 +209,12 @@ Notifications from the allowed applications usually matter most when nobody is a
 | --- | --- | --- |
 | below the threshold | unlocked | no |
 | at or above the threshold | unlocked | yes |
-| below the threshold | locked or asleep | yes, when **Treat a locked or sleeping session as away** is on |
+| below the threshold | locked | yes, when **Treat locked sessions as away** is on |
 
 * The threshold is configurable in minutes (1-120, default 5) and applies to every enabled application.
-* Presence is read with `GetLastInputInfo`, and the lock state comes from `OpenInputDesktop`. No timer or polling loop is added: the check runs once per incoming notification, and only while the gate is enabled.
+* Presence is read with `GetLastInputInfo`, and the lock state comes from `WTSQuerySessionInformationW` (`WTSSessionInfoEx`). No timer or polling loop is added: the check runs once per incoming notification, and only while the gate is enabled.
 * Suppressed notifications are dropped rather than queued, so an alert cannot arrive hours late; they remain in Windows Notification Center.
+* The activity page shows an in-memory count of notifications skipped by this rule since launch, separate from delivery success and failure. If presence cannot be determined, new notifications are forwarded. A suspended or sleeping PC cannot be relied on to run the relay.
 * **Send test** bypasses the gate, so the destination can still be verified while sitting at the PC.
 * The gate is off by default, so existing settings files keep relaying every notification.
 

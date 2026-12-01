@@ -26,7 +26,11 @@ public sealed class NotificationRelayService
         RelayDeliveryTarget.BarkMode, string.Empty, string.Empty, "https://api.day.app", string.Empty, "{app}: {title}", "{body}", "level=active");
     private HashSet<string> _allowedApps = new(StringComparer.OrdinalIgnoreCase);
     private bool _applicationFilterEnabled;
-    private PresenceGateOptions _presenceGate = PresenceGateOptions.Disabled;
+    private volatile PresenceGateOptions _presenceGate = PresenceGateOptions.Disabled;
+
+    private long _suppressedNotificationCount;
+    public long SuppressedNotificationCount => Interlocked.Read(ref _suppressedNotificationCount);
+    public event EventHandler? PresenceSuppressionChanged;
 
     public bool IsRunning => _lifecycle.IsRunning;
     public event EventHandler<string>? StatusChanged;
@@ -264,8 +268,14 @@ public sealed class NotificationRelayService
 
             // Away-only gate: drop notifications while the user is at the keyboard. The probe
             // is skipped entirely when the gate is off, so the default path stays unchanged.
-            if (_presenceGate.ForwardOnlyWhenAway &&
-                !PresencePolicy.ShouldForward(_presenceGate, UserPresenceProbe.TryRead())) return;
+            var gate = _presenceGate;
+            if (gate.ForwardOnlyWhenAway &&
+                !PresencePolicy.ShouldForward(gate, UserPresenceProbe.TryRead(gate.TreatLockedSessionAsAway)))
+            {
+                Interlocked.Increment(ref _suppressedNotificationCount);
+                PresenceSuppressionChanged?.Invoke(this, EventArgs.Empty);
+                return;
+            }
 
             var eventType = args.ChangeKind == UserNotificationChangedKind.Added
                 ? "notification.added"

@@ -2,38 +2,44 @@ using System.Runtime.InteropServices;
 
 namespace WinToastRelay.Services;
 
-/// <summary>
-/// Reads the signed-in user's presence from the interactive session. The relay runs with
-/// full trust, so both probes are available without extra capabilities or elevation.
-/// </summary>
+/// <summary>Reads presence in the relay's own interactive Windows session, on demand.</summary>
 public static class UserPresenceProbe
 {
-    private const uint DesktopSwitchDesktop = 0x0100;
+    private const uint WtsCurrentSession = uint.MaxValue;
+    private const int WtsSessionInfoEx = 25;
+    // WTSINFOEXW: DWORD Level, 8-byte-aligned union (contains LARGE_INTEGER),
+    // then SessionId, SessionState and SessionFlags.
+    private const int SessionFlagsOffset = 16;
 
-    /// <summary>
-    /// Returns null when Windows does not expose input state (for example, a session without
-    /// a readable input desktop), so callers can keep forwarding instead of dropping silently.
-    /// </summary>
-    public static PresenceSnapshot? TryRead()
+    public static PresenceSnapshot? TryRead(bool readLockState)
     {
         var info = new LastInputInfo { Size = (uint)Marshal.SizeOf<LastInputInfo>() };
         if (!GetLastInputInfo(ref info)) return null;
-
-        // TickCount wraps every ~49.7 days; unsigned subtraction keeps the difference correct.
         var idleMilliseconds = unchecked((uint)Environment.TickCount - info.TickCount);
-        return new PresenceSnapshot(TimeSpan.FromMilliseconds(idleMilliseconds), IsSessionLocked());
+        bool? locked = readLockState ? TryReadLockState() : false;
+        if (locked is null) return null;
+        return new PresenceSnapshot(TimeSpan.FromMilliseconds(idleMilliseconds), locked.Value);
     }
 
-    /// <summary>
-    /// A locked or slept session has no readable input desktop. Treating that as locked keeps
-    /// notifications that arrived while away from being suppressed by a freshly reset idle timer.
-    /// </summary>
-    private static bool IsSessionLocked()
+    private static bool? TryReadLockState()
     {
-        var desktop = OpenInputDesktop(0, false, DesktopSwitchDesktop);
-        if (desktop == IntPtr.Zero) return true;
-        CloseDesktop(desktop);
-        return false;
+        if (!WTSQuerySessionInformationW(IntPtr.Zero, WtsCurrentSession, WtsSessionInfoEx,
+                out var buffer, out var bytes)) return null;
+        try
+        {
+            if (buffer == IntPtr.Zero || bytes < SessionFlagsOffset + sizeof(int) ||
+                Marshal.ReadInt32(buffer) != 1) return null;
+            return Marshal.ReadInt32(buffer, SessionFlagsOffset) switch
+            {
+                0 => true,  // WTS_SESSIONSTATE_LOCK (Windows 10+)
+                1 => false, // WTS_SESSIONSTATE_UNLOCK
+                _ => null
+            };
+        }
+        finally
+        {
+            if (buffer != IntPtr.Zero) WTSFreeMemory(buffer);
+        }
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -47,10 +53,11 @@ public static class UserPresenceProbe
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetLastInputInfo(ref LastInputInfo plii);
 
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern IntPtr OpenInputDesktop(uint flags, [MarshalAs(UnmanagedType.Bool)] bool inherit, uint desiredAccess);
-
-    [DllImport("user32.dll", SetLastError = true)]
+    [DllImport("wtsapi32.dll", ExactSpelling = true, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool CloseDesktop(IntPtr desktop);
+    private static extern bool WTSQuerySessionInformationW(IntPtr server, uint sessionId,
+        int infoClass, out IntPtr buffer, out uint bytesReturned);
+
+    [DllImport("wtsapi32.dll")]
+    private static extern void WTSFreeMemory(IntPtr memory);
 }

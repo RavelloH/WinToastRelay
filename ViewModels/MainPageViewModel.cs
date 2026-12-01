@@ -89,6 +89,11 @@ public partial class MainPageViewModel : ObservableObject
     public bool HasApplications => Applications.Count > 0;
     public Visibility ApplicationsVisibility => HasApplications ? Visibility.Visible : Visibility.Collapsed;
     public Visibility EmptyApplicationsVisibility => HasApplications ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility AwaySettingsVisibility => ForwardOnlyWhenAway ? Visibility.Visible : Visibility.Collapsed;
+    public string PresenceSuppressionText => IsChinese
+        ? $"本次运行期间因离开规则跳过 {_relayService.SuppressedNotificationCount} 条通知"
+        : $"{_relayService.SuppressedNotificationCount} notifications skipped by the away rule since launch";
+    public Visibility PresenceSuppressionVisibility => _relayService.SuppressedNotificationCount > 0 ? Visibility.Visible : Visibility.Collapsed;
     public Visibility ActivityEmptyVisibility => Activity.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     public Visibility ActivityListVisibility => Activity.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
 
@@ -98,6 +103,16 @@ public partial class MainPageViewModel : ObservableObject
         WebhookSecrets.CollectionChanged += (_, _) => OnPropertyChanged(nameof(CanAddWebhookSecret));
         _relayService.StatusChanged += (_, status) => SetStatus(status);
         _relayService.ActivityReceived += (_, entry) => AddActivity(entry);
+        _relayService.PresenceSuppressionChanged += (_, _) =>
+        {
+            void Refresh()
+            {
+                OnPropertyChanged(nameof(PresenceSuppressionText));
+                OnPropertyChanged(nameof(PresenceSuppressionVisibility));
+            }
+            if (App.DispatcherQueue is null || App.DispatcherQueue.HasThreadAccess) Refresh();
+            else App.DispatcherQueue.TryEnqueue(Refresh);
+        };
         _relayService.ApplicationObserved += (_, app) => AddApplication(app);
     }
 
@@ -246,11 +261,11 @@ public partial class MainPageViewModel : ObservableObject
     public string EmptyApplicationsDescription => IsChinese ? "授予通知权限后，收到一条通知或打开通知中心，再回到此页刷新即可。" : "After granting notification access, receive a notification or open Notification Center, then refresh this page.";
     public string AwayGateTitle => IsChinese ? "仅在我离开电脑时转发" : "Only forward while I'm away";
     public string AwayGateDescription => IsChinese
-        ? "电脑连续无人操作达到设定时间，或处于锁屏/睡眠状态时，才把通知转发到手机；坐在电脑前时，通知只保留在 Windows 通知中心。"
-        : "Forward notifications only after the PC has been idle for the configured time, or while the session is locked or asleep. When you are at the keyboard, notifications stay in Windows Notification Center.";
+        ? "仅在键盘和鼠标空闲达到设定时长，或启用了锁屏判定且会话已锁定时转发。被跳过的通知仍可在 Windows 通知中心查看。"
+        : "Forward notifications after the configured idle time, or while the session is locked if enabled. Skipped notifications remain in Windows Notification Center.";
     public string AwayThresholdLabel => IsChinese ? "离开判定时间（分钟）" : "Away after (minutes)";
-    public string AwayThresholdDescription => IsChinese ? "键盘和鼠标连续无操作达到该时长后，才视为已离开。" : "Notifications are delivered once the keyboard and mouse have been idle for this long.";
-    public string TreatLockedSessionAsAwayLabel => IsChinese ? "锁屏或睡眠时视为离开" : "Treat a locked or sleeping session as away";
+    public string AwayThresholdDescription => IsChinese ? "键盘和鼠标连续无操作达到该时长后，才视为已离开。" : "New notifications are eligible for forwarding after the keyboard and mouse have been idle for this long.";
+    public string TreatLockedSessionAsAwayLabel => IsChinese ? "锁屏时视为离开" : "Treat locked sessions as away";
     public string ActivityTitle => IsChinese ? "最近传递" : "Recent deliveries";
     public string EmptyActivityLabel => IsChinese ? "还没有传递记录" : "No deliveries yet";
     public string EmptyActivityDescription => IsChinese ? "新的通知及测试发送结果会显示在这里。" : "New notification and test-delivery results will appear here.";
@@ -349,7 +364,11 @@ public partial class MainPageViewModel : ObservableObject
     partial void OnRelayManuallyStoppedChanged(bool value) => OnPropertyChanged(nameof(RunningLabel));
     partial void OnIsBusyChanged(bool value) => OnPropertyChanged(nameof(CanToggleRelay));
 
-    partial void OnForwardOnlyWhenAwayChanged(bool value) => HandlePresenceGateChanged();
+    partial void OnForwardOnlyWhenAwayChanged(bool value)
+    {
+        OnPropertyChanged(nameof(AwaySettingsVisibility));
+        HandlePresenceGateChanged();
+    }
     partial void OnAwayThresholdMinutesChanged(double value) => HandlePresenceGateChanged();
     partial void OnTreatLockedSessionAsAwayChanged(bool value) => HandlePresenceGateChanged();
 
@@ -499,7 +518,7 @@ public partial class MainPageViewModel : ObservableObject
                 StartWithWindows = await startupTask;
                 _settings.ApplicationFilterEnabled |= ParseAllowedApplications().Count > 0;
                 ForwardOnlyWhenAway = _settings.ForwardOnlyWhenAway;
-                AwayThresholdMinutes = _settings.AwayThresholdMinutes;
+                AwayThresholdMinutes = NormalizeAwayThreshold(_settings.AwayThresholdMinutes);
                 TreatLockedSessionAsAway = _settings.TreatLockedSessionAsAway;
                 _savedTarget = CreateTarget();
                 ApplyRelayConfiguration(GetSavedTarget());

@@ -37,6 +37,13 @@ public class PresencePolicyTests
     }
 
     [Fact]
+    public void LockedOptionOffStillHonorsIdleThreshold()
+    {
+        var options = Gate with { TreatLockedSessionAsAway = false };
+        Assert.True(PresencePolicy.ShouldForward(options, new PresenceSnapshot(TimeSpan.FromMinutes(5), true)));
+    }
+
+    [Fact]
     public void MissingSnapshotForwardsInsteadOfDropping()
     {
         Assert.True(PresencePolicy.ShouldForward(Gate, null));
